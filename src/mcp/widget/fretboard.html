@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Fretboard Voicing Explorer</title>
+    <!--
+      HOST-AGNOSTIC MCP-UI WIDGET.
+
+      This file is a self-contained HTML/CSS/JS bundle. It has NO TanStack
+      imports, NO app globals, NO shared framework. All host communication goes
+      through the mcp-ui postMessage protocol, which the server-injected
+      "mcp-apps" adapter translates to/from the MCP Apps (ext-apps) protocol —
+      so the SAME widget renders identically in the TanStack host (via
+      @mcp-ui/client AppRenderer) and in Goose.
+
+      Protocol (guest -> host), posted to window.parent:
+        { type: 'ui-lifecycle-iframe-ready' }                       once, on load
+        { type: 'ui-request-render-data', messageId }               ask for seed
+        { type: 'tool',   messageId, payload: { toolName, params } } call a tool
+        { type: 'prompt', messageId, payload: { prompt } }          send a prompt
+        { type: 'link',   messageId, payload: { url } }             open a link
+        { type: 'ui-size-change', payload: { height } }             report height
+
+      Protocol (host -> guest):
+        { type: 'ui-lifecycle-iframe-render-data', payload: { renderData } }
+        { type: 'ui-message-response', payload: { messageId, response, error } }
+
+      Degrades cleanly: with no host bridge wired (display-only), the fretboard
+      still renders the seeded voicing; interactive controls become inert.
+    -->
+    <style>
+      :root {
+        --bg: #0f1216;
+        --panel: #171c22;
+        --line: #2a323c;
+        --wood: #3a2a1d;
+        --fret: #6b7785;
+        --string: #c9d1d9;
+        --dot: #2f81f7;
+        --dot-root: #f7882f;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --accent: #2ea043;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+      .wrap { padding: 14px; max-width: 720px; margin: 0 auto; }
+      .head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+      .chord { font-size: 22px; font-weight: 700; }
+      .hint { color: var(--muted); font-size: 12px; }
+      svg { width: 100%; height: auto; display: block; touch-action: none; user-select: none; }
+      .fretnum { fill: var(--muted); font-size: 10px; text-anchor: middle; }
+      .slabel { fill: var(--muted); font-size: 11px; text-anchor: end; }
+      .note {
+        cursor: grab;
+        fill: var(--dot);
+        stroke: #0b0e12;
+        stroke-width: 1;
+      }
+      .note.root { fill: var(--dot-root); }
+      .note.dragging { cursor: grabbing; opacity: 0.85; }
+      .note-finger { fill: #fff; font-size: 11px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+      .marker { fill: var(--muted); font-size: 14px; text-anchor: middle; cursor: pointer; }
+      .hit { fill: transparent; cursor: pointer; }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-top: 12px;
+        min-height: 42px;
+        font-size: 13px;
+        white-space: pre-wrap;
+      }
+      .panel b { color: var(--accent); }
+      .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+      button {
+        background: #21262d; color: var(--text); border: 1px solid var(--line);
+        border-radius: 6px; padding: 8px 12px; font-size: 13px; cursor: pointer;
+      }
+      button:hover { border-color: var(--fret); }
+      button.primary { background: var(--dot); border-color: var(--dot); }
+      button.danger { background: #3d1d1d; border-color: #6b2a2a; }
+      .status { color: var(--muted); font-size: 12px; margin-top: 8px; min-height: 16px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="head">
+        <span class="chord" id="chordName">—</span>
+        <span class="hint">drag a dot along its string to change the voicing</span>
+      </div>
+      <svg id="board" viewBox="0 0 640 240" role="img" aria-label="fretboard"></svg>
+      <div class="panel" id="analysis">Loading voicing…</div>
+      <div class="btns">
+        <button class="primary" id="btnNext">What comes next?</button>
+        <button id="btnTrack">▶ Backing track</button>
+        <button class="danger" id="btnEvil" title="Should be rejected by the host">Try javascript: link</button>
+      </div>
+      <div class="status" id="status"></div>
+    </div>
+
+    <script>
+      'use strict';
+
+      // ---- music constants (mirror src/mcp/voicing.ts) ----------------------
+      var OPEN_MIDI = [40, 45, 50, 55, 59, 64];     // E A D G B e (low->high)
+      var STRING_LABELS = ['E', 'A', 'D', 'G', 'B', 'e'];
+      var PC = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+      var FRETS = 12;                                // visible frets (plus open)
+
+      function midiName(m) { return PC[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1); }
+
+      // ---- state ------------------------------------------------------------
+      var chord = '';
+      var voicing = [null, null, null, null, null, null]; // [{fret,finger}|null] x6
+      var seed = null;            // the originally-seeded voicing (the "previous")
+      var rootPc = null;          // for highlighting root notes
+      var hostReady = false;      // becomes true once we hear from a host
+
+      // ---- SVG geometry -----------------------------------------------------
+      var board = document.getElementById('board');
+      var W = 640, H = 240;
+      var padL = 70, padR = 16, padT = 26, padB = 16;
+      var gridW = W - padL - padR;
+      var gridH = H - padT - padB;
+      var colW = gridW / FRETS;                 // fret cell width
+      var rowH = gridH / 5;                      // 6 strings -> 5 gaps
+
+      // Visual row: high e (index 5) on top, low E (index 0) on bottom.
+      function stringY(i) { return padT + (5 - i) * rowH; }
+      // x center of a fret (1..FRETS); fret 0 (open) sits left of the nut.
+      function fretX(f) { return padL + (f - 0.5) * colW; }
+
+      function el(name, attrs, text) {
+        var e = document.createElementNS('http://www.w3.org/2000/svg', name);
+        for (var k in attrs) e.setAttribute(k, attrs[k]);
+        if (text != null) e.textContent = text;
+        return e;
+      }
+
+      function render() {
+        document.getElementById('chordName').textContent = chord || '—';
+        while (board.firstChild) board.removeChild(board.firstChild);
+
+        // wood background
+        board.appendChild(el('rect', {
+          x: padL, y: padT - 2, width: gridW, height: gridH + 4, rx: 4,
+          fill: 'var(--wood)', opacity: 0.35,
+        }));
+        // nut
+        board.appendChild(el('line', {
+          x1: padL, y1: padT, x2: padL, y2: padT + gridH,
+          stroke: 'var(--string)', 'stroke-width': 4,
+        }));
+        // frets + numbers
+        for (var f = 1; f <= FRETS; f++) {
+          var x = padL + f * colW;
+          board.appendChild(el('line', {
+            x1: x, y1: padT, x2: x, y2: padT + gridH,
+            stroke: 'var(--fret)', 'stroke-width': 1.5,
+          }));
+          board.appendChild(el('text', { x: x - colW / 2, y: padT - 10, class: 'fretnum' }, String(f)));
+          // inlay dots
+          if ([3,5,7,9].indexOf(f) >= 0) {
+            board.appendChild(el('circle', { cx: x - colW/2, cy: padT + gridH/2, r: 3, fill: 'var(--fret)', opacity: 0.5 }));
+          }
+        }
+        // strings + labels + open/mute markers + hit cells
+        for (var i = 0; i < 6; i++) {
+          var y = stringY(i);
+          board.appendChild(el('line', {
+            x1: padL, y1: y, x2: padL + gridW, y2: y,
+            stroke: 'var(--string)', 'stroke-width': 1 + i * 0.3, opacity: 0.8,
+          }));
+          board.appendChild(el('text', { x: padL - 24, y: y + 4, class: 'slabel' }, STRING_LABELS[i]));
+
+          // open / mute toggle marker (left of nut)
+          var s = voicing[i];
+          var mk = (s === null) ? 'X' : (s.fret === 0 ? 'O' : '');
+          var marker = el('text', { x: padL - 44, y: y + 5, class: 'marker', 'data-str': i }, mk || '·');
+          marker.addEventListener('click', onMarkerClick);
+          board.appendChild(marker);
+
+          // transparent hit cells per fret (click to place)
+          for (var ff = 1; ff <= FRETS; ff++) {
+            var hit = el('rect', {
+              x: padL + (ff - 1) * colW, y: y - rowH / 2,
+              width: colW, height: rowH, class: 'hit',
+              'data-str': i, 'data-fret': ff,
+            });
+            hit.addEventListener('click', onCellClick);
+            board.appendChild(hit);
+          }
+        }
+        // note dots (drawn last, on top)
+        for (var j = 0; j < 6; j++) {
+          var sv = voicing[j];
+          if (sv === null || sv.fret === 0) continue;
+          var cx = fretX(sv.fret), cy = stringY(j);
+          var isRoot = rootPc != null && (((OPEN_MIDI[j] + sv.fret) % 12) === rootPc);
+          var dot = el('circle', {
+            cx: cx, cy: cy, r: Math.min(rowH, colW) * 0.42,
+            class: 'note' + (isRoot ? ' root' : ''), 'data-str': j,
+          });
+          dot.addEventListener('pointerdown', onPointerDown);
+          board.appendChild(dot);
+          if (sv.finger) {
+            board.appendChild(el('text', { x: cx, y: cy + 4, class: 'note-finger' }, String(sv.finger)));
+          }
+        }
+        reportHeight();
+      }
+
+      // ---- editing ----------------------------------------------------------
+      function setString(i, value, commit) {
+        voicing[i] = value;
+        render();
+        if (commit) evaluateNow();
+      }
+      function onMarkerClick(e) {
+        if (!hostReady) return flashInert();
+        var i = +e.target.getAttribute('data-str');
+        var s = voicing[i];
+        // cycle: muted -> open -> (leave fretted as-is) -> muted
+        if (s === null) setString(i, { fret: 0 }, true);
+        else if (s.fret === 0) setString(i, null, true);
+        else setString(i, null, true);
+      }
+      function onCellClick(e) {
+        if (!hostReady) return flashInert();
+        var i = +e.target.getAttribute('data-str');
+        var f = +e.target.getAttribute('data-fret');
+        var prev = voicing[i];
+        var finger = prev && prev.finger ? prev.finger : undefined;
+        setString(i, finger ? { fret: f, finger: finger } : { fret: f }, true);
+      }
+
+      // drag a dot horizontally along its string
+      var drag = null;
+      function onPointerDown(e) {
+        if (!hostReady) return flashInert();
+        var i = +e.target.getAttribute('data-str');
+        drag = { i: i, target: e.target };
+        e.target.classList.add('dragging');
+        e.target.setPointerCapture(e.pointerId);
+        e.target.addEventListener('pointermove', onPointerMove);
+        e.target.addEventListener('pointerup', onPointerUp);
+      }
+      function fretFromX(x) {
+        var rect = board.getBoundingClientRect();
+        var vx = (x - rect.left) * (W / rect.width);
+        var f = Math.round((vx - padL) / colW + 0.5);
+        return Math.max(1, Math.min(FRETS, f));
+      }
+      function onPointerMove(e) {
+        if (!drag) return;
+        var f = fretFromX(e.clientX);
+        var cur = voicing[drag.i];
+        if (!cur || cur.fret !== f) {
+          var finger = cur && cur.finger ? cur.finger : undefined;
+          voicing[drag.i] = finger ? { fret: f, finger: finger } : { fret: f };
+          render();
+          // re-acquire the dot we're dragging after re-render
+          var dots = board.querySelectorAll('.note[data-str="' + drag.i + '"]');
+          if (dots[0]) { drag.target = dots[0]; dots[0].classList.add('dragging'); }
+        }
+      }
+      function onPointerUp() {
+        if (!drag) return;
+        drag = null;
+        evaluateNow();
+      }
+
+      // ---- host messaging ---------------------------------------------------
+      var pending = {};      // messageId -> {resolve}
+      var msgSeq = 0;
+      function nextId() { return 'w' + (++msgSeq) + '-' + Date.now(); }
+
+      function post(msg) {
+        try { window.parent.postMessage(msg, '*'); } catch (_) {}
+      }
+      function callTool(toolName, params) {
+        return new Promise(function (resolve, reject) {
+          var id = nextId();
+          pending[id] = { resolve: resolve, reject: reject };
+          post({ type: 'tool', messageId: id, payload: { toolName: toolName, params: params } });
+          setTimeout(function () {
+            if (pending[id]) { delete pending[id]; reject(new Error('tool call timed out')); }
+          }, 15000);
+        });
+      }
+      function sendPrompt(text) { post({ type: 'prompt', messageId: nextId(), payload: { prompt: text } }); }
+      function openLink(url) { post({ type: 'link', messageId: nextId(), payload: { url: url } }); }
+
+      function reportHeight() {
+        var h = document.querySelector('.wrap').getBoundingClientRect().height + 12;
+        post({ type: 'ui-size-change', payload: { height: Math.ceil(h) } });
+      }
+
+      function setStatus(t) { document.getElementById('status').textContent = t || ''; }
+      function flashInert() { setStatus('display-only: no host bridge connected'); setTimeout(function(){ setStatus(''); }, 1800); }
+
+      // ---- seeding ----------------------------------------------------------
+      function applySeed(data) {
+        if (!data) return;
+        if (typeof data.chord === 'string') chord = data.chord;
+        if (typeof data.rootPc === 'number') rootPc = data.rootPc;
+        if (Array.isArray(data.voicing) && data.voicing.length === 6) {
+          voicing = data.voicing.map(function (s) {
+            if (s === null || s === undefined) return null;
+            return s.finger ? { fret: s.fret, finger: s.finger } : { fret: s.fret };
+          });
+          seed = voicing.map(function (s) { return s ? { fret: s.fret, finger: s.finger } : null; });
+        }
+        render();
+      }
+
+      function readRenderData(rd) {
+        if (!rd) return;
+        // The voicing may arrive via tool input (TanStack passes it) or tool
+        // output / structuredContent (Goose passes the tool result). Try all.
+        var candidates = [
+          rd.toolInput,
+          rd.toolOutput && rd.toolOutput.structuredContent,
+          rd.toolOutput,
+          rd.widgetState,
+          rd,
+        ];
+        for (var i = 0; i < candidates.length; i++) {
+          var c = candidates[i];
+          if (c && (Array.isArray(c.voicing) || typeof c.chord === 'string')) {
+            hostReady = true;
+            applySeed(c);
+            setStatus('');
+            return;
+          }
+        }
+      }
+
+      window.addEventListener('message', function (event) {
+        var data = event.data;
+        if (!data || typeof data !== 'object') return;
+        hostReady = true;
+        if (data.type === 'ui-lifecycle-iframe-render-data') {
+          readRenderData(data.payload && data.payload.renderData);
+        } else if (data.type === 'ui-message-response') {
+          var p = data.payload || {};
+          var entry = pending[p.messageId];
+          if (entry) { delete pending[p.messageId]; entry.resolve(p.response); }
+        }
+      });
+
+      // ---- actions ----------------------------------------------------------
+      function structuredFrom(response) {
+        // A CallToolResult: prefer structuredContent, else parse text content.
+        if (!response) return null;
+        if (response.structuredContent) return response.structuredContent;
+        if (Array.isArray(response.content)) {
+          for (var i = 0; i < response.content.length; i++) {
+            var c = response.content[i];
+            if (c && c.type === 'text') { try { return JSON.parse(c.text); } catch (_) {} }
+          }
+        }
+        return null;
+      }
+
+      function evaluateNow() {
+        if (!hostReady) return flashInert();
+        setStatus('evaluating voice leading…');
+        var panel = document.getElementById('analysis');
+        callTool('evaluate_voicing', { voicing: voicing, previous: seed }).then(function (resp) {
+          var a = structuredFrom(resp);
+          if (!a) { setStatus('no analysis returned'); return; }
+          setStatus('');
+          panel.innerHTML =
+            '<b>Voice leading</b>\n' + esc(a.summary || '') +
+            (a.totalMovement != null ? '\n\nTotal movement: ' + a.totalMovement +
+              ' semitones · common tones: ' + a.commonTones +
+              ' · smoothness: ' + a.smoothness + '/100' : '');
+        }).catch(function (err) { setStatus(String(err && err.message || err)); });
+      }
+      function esc(s) { return String(s).replace(/[&<>]/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]; }); }
+
+      document.getElementById('btnNext').addEventListener('click', function () {
+        if (!hostReady) return flashInert();
+        sendPrompt('Suggest the next chord after this ' + (chord || 'current') +
+          ' voicing and explain why it leads well.');
+        setStatus('asked the host for the next chord');
+      });
+      document.getElementById('btnTrack').addEventListener('click', function () {
+        if (!hostReady) return flashInert();
+        openLink('https://www.youtube.com/results?search_query=' +
+          encodeURIComponent((chord || 'guitar') + ' backing track'));
+      });
+      document.getElementById('btnEvil').addEventListener('click', function () {
+        // Demonstrates the host's scheme allowlist: this must be rejected.
+        openLink('javascript:alert("xss")');
+        setStatus('sent a javascript: link — the host should reject it (http/https/mailto only)');
+      });
+
+      // ---- boot -------------------------------------------------------------
+      render();
+      post({ type: 'ui-lifecycle-iframe-ready' });
+      post({ type: 'ui-request-render-data', messageId: nextId() });
+      // Fallback for standalone/display-only viewing: show a default after a beat.
+      setTimeout(function () {
+        if (!chord && voicing.every(function (s) { return s === null; })) {
+          applySeed({ chord: 'Cmaj7', rootPc: 0, voicing: [null, {fret:3,finger:3}, {fret:2,finger:2}, {fret:0}, {fret:0}, {fret:0}] });
+          setStatus('display-only preview (no host seed received)');
+        }
+      }, 600);
+    </script>
+  </body>
+</html>

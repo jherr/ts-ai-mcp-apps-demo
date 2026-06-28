@@ -1,0 +1,112 @@
+# Fretboard Voicing Explorer — MCP Apps dual-host demo
+
+A runnable demo of **MCP Apps portability**: a TanStack Start app hosts its own
+HTTP MCP server, consumes that server to render an interactive fretboard
+`ui://` widget inline in chat, and the **same** server is consumed by **Goose**
+to render the **same** widget in a different host.
+
+> One MCP server. One `ui://` resource. Two hosts.
+
+## What's here
+
+```
+src/
+  mcp/
+    voicing.ts                # pure music model: chord→voicing, voice-leading analysis
+    voicing.test.ts           # vitest unit tests (deterministic)
+    server.ts                 # MCP server: show_voicing, evaluate_voicing, analyze_progression
+    widget/fretboard.html     # host-agnostic ui:// widget (self-contained, no app imports)
+  routes/
+    fretboard.tsx             # chat host UI + <MCPAppResource> render
+    api.mcp.ts                # the Streamable HTTP MCP server endpoint
+    api.fretboard.chat.ts     # chat route: createMCPClient(self) + Anthropic adapter
+    api.mcp-app.call-tool.ts  # bridge call endpoint (allowlisted)
+  sandbox/sandbox_proxy.html  # separate-origin MCP Apps sandbox proxy (served on :3100)
+scripts/sandbox-server.mjs    # tiny static server for the sandbox proxy
+goose/config-snippet.md       # how to point Goose at /api/mcp
+```
+
+## Prerequisites
+
+- Node 20+, `pnpm`
+- `ANTHROPIC_API_KEY` in `.env.local` (the chat route's Anthropic adapter reads it)
+- Goose Desktop ≥ v1.19.0 for the cross-host half (verified on v1.39.0)
+
+## Run
+
+```bash
+pnpm install
+cp .env.example .env            # adjust if 3000/3100 are taken
+echo "ANTHROPIC_API_KEY=sk-ant-..." > .env.local
+
+pnpm dev                        # starts the app (:3000) AND the sandbox proxy (:3100)
+```
+
+Open the printed URL and go to **`/fretboard`**. If port 3000 is busy the app
+falls back to 3001 — use whatever it prints (the chat route connects to its own
+origin, so the port doesn't matter for the app; only Goose's config needs it).
+
+```bash
+pnpm test                       # runs the pure-model unit tests
+```
+
+## Architecture
+
+```
+  Browser (host #1) ──▶ /fretboard          chat UI, renders <MCPAppResource>
+                        /api/fretboard/chat  createMCPClient(self) + Anthropic
+   ┌── HTTP MCP ──────▶ /api/mcp             MCP server (3 tools + ui:// resource)
+   │                    /api/mcp-app/call-tool  bridge endpoint (evaluate_voicing only)
+   │
+   │   widget iframe ──▶ :3100 sandbox proxy  separate origin (security isolation)
+   │
+   └── Goose (host #2) ── points at /api/mcp ── renders the SAME ui:// widget
+```
+
+The `ui://` widget speaks the **mcp-ui postMessage protocol**; the server wraps
+it with the **mcp-apps adapter** (`@mcp-ui/server`) which translates to the MCP
+Apps (ext-apps) protocol both hosts speak — so the widget is host-agnostic.
+
+## Resolve-first findings (verified from source)
+
+1. **`ui://` reconciliation is a pull model.** `@tanstack/ai-mcp@0.2.0` reads the
+   tool's `_meta.ui.resourceUri` at discovery, stamps it, then fetches the
+   resource via `resources/read` and matches `content.uri === uiResourceUri`. So
+   `show_voicing` sets `_meta.ui.resourceUri` (and `openai/outputTemplate` for
+   Goose/Apps SDK) and the server exposes the resource via `resources/read`.
+2. **Adapter:** `anthropicText('claude-sonnet-4-6')` from `@tanstack/ai-anthropic`.
+3. **Transport:** the MCP SDK's `WebStandardStreamableHTTPServerTransport`
+   (`Request`→`Response`, stateless per-request) serves `/api/mcp` straight from a
+   TanStack Start route — no Node bridging.
+4. **`@mcp-ui/server@6.1.0`** `wrapHtmlWithAdapters` + `getAdapterMimeType` emit
+   `text/html;profile=mcp-app`.
+5. **Sandbox proxy** is the ext-apps double-iframe proxy, self-hosted on a
+   separate origin (`:3100`) — `@mcp-ui/client@7.1.1`'s `AppRenderer` requires it.
+
+## Demo script
+
+1. **TanStack app.** `/fretboard` → "Show me a Cmaj7 voicing." The fretboard
+   renders inline. Drag a note → `evaluate_voicing` → the analysis updates.
+   "What comes next?" → sends a prompt that advances the progression.
+2. **Goose, same server.** Follow `goose/config-snippet.md`, restart Goose, ask
+   for the same chord. The same widget renders in Goose; the same drag yields the
+   same `evaluate_voicing` result; narration comes from Goose's own model.
+3. **Honest divergence + security.** Same tool result, host-specific narration.
+   A `javascript:` link is rejected by both hosts' scheme allowlist. A text-only
+   client still gets a usable voicing via the mandatory text fallback.
+
+## Status
+
+- ✅ One `/api/mcp` server with 3 tools + the `ui://` resource (verified over the wire).
+- ✅ TanStack host renders the `ui://` widget cross-origin through the sandbox proxy.
+- ✅ `show_voicing` runs, the model narrates the computed voicing; text fallback present.
+- ✅ Pure `evaluate_voicing` model is unit-tested and deterministic.
+- ⚠️ The live in-widget host bridge (seed delivery + drag→`evaluate_voicing`) depends
+  on the `@mcp-ui/server` adapter ↔ `@mcp-ui/client` `AppBridge` ext-apps handshake;
+  see code comments. The widget degrades cleanly to a rendered default if the
+  bridge isn't wired.
+
+---
+
+This app was scaffolded with TanStack Start (file-based routing, Nitro server,
+Tailwind). See https://tanstack.com/start for framework docs.

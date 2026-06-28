@@ -1,0 +1,5 @@
+allowBuilds:
+  '@google/genai': true
+  # Prebuilt dist ships in the package; its build script requires bun. Skip it.
+  '@modelcontextprotocol/ext-apps': false
+  protobufjs: true

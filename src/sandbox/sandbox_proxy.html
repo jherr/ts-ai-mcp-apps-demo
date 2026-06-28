@@ -1,0 +1,114 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>MCP-UI Sandbox Proxy</title>
+    <!--
+      MCP Apps (ext-apps) sandbox proxy — host #1's separate-origin iframe.
+
+      This is the OUTER iframe of the double-iframe sandbox. @mcp-ui/client's
+      AppFrame loads this page (cross-origin, on :3100), waits for the
+      `ui/notifications/sandbox-proxy-ready` notification, then sends
+      `ui/notifications/sandbox-resource-ready` with the widget HTML + sandbox
+      attribute + permissions. We write that HTML into an INNER iframe and relay
+      the MCP Apps JSON-RPC messages both ways:
+
+         Host (parent, :3001) ↔ Sandbox (this, :3100) ↔ View (inner iframe)
+
+      This is a self-contained, inlined port of the ext-apps reference
+      (modelcontextprotocol/ext-apps examples/basic-host/src/sandbox.ts) — the
+      protocol @mcp-ui/client@7.x is built against. Goose runs its own
+      equivalent sandbox, which is why the SAME widget renders in both hosts.
+    -->
+    <style>
+      html, body { margin: 0; height: 100vh; width: 100vw; background: transparent; }
+      body { display: flex; flex-direction: column; }
+      * { box-sizing: border-box; }
+      iframe {
+        background: transparent; border: 0 none transparent; padding: 0;
+        overflow: hidden; flex-grow: 1; color-scheme: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      'use strict';
+
+      var RESOURCE_READY = 'ui/notifications/sandbox-resource-ready';
+      var PROXY_READY = 'ui/notifications/sandbox-proxy-ready';
+
+      if (window.self === window.top) {
+        throw new Error('This page must be used inside an iframe sandbox.');
+      }
+
+      // The host origin we expect all parent messages from. Prefer the
+      // referrer (the embedding page); fall back to permissive for local dev if
+      // the browser stripped it.
+      var EXPECTED_HOST_ORIGIN = '*';
+      try {
+        if (document.referrer) EXPECTED_HOST_ORIGIN = new URL(document.referrer).origin;
+      } catch (_) {}
+      var OWN_ORIGIN = new URL(window.location.href).origin;
+
+      function originOk(expected, actual) {
+        return expected === '*' || expected === actual;
+      }
+
+      // Minimal Permissions-Policy `allow` builder (the demo widget requests
+      // none, so this is usually a no-op). Accepts a string or array/object.
+      function buildAllow(permissions) {
+        if (!permissions) return '';
+        if (typeof permissions === 'string') return permissions;
+        if (Array.isArray(permissions)) return permissions.join('; ');
+        try {
+          return Object.keys(permissions)
+            .map(function (k) { return k + " 'src'"; })
+            .join('; ');
+        } catch (_) { return ''; }
+      }
+
+      var inner = document.createElement('iframe');
+      inner.style = 'width:100%; height:100%; border:none;';
+      inner.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+      document.body.appendChild(inner);
+
+      window.addEventListener('message', function (event) {
+        if (event.source === window.parent) {
+          if (!originOk(EXPECTED_HOST_ORIGIN, event.origin)) {
+            console.error('[sandbox] rejecting parent message from', event.origin);
+            return;
+          }
+          var data = event.data;
+          if (data && data.method === RESOURCE_READY) {
+            var p = data.params || {};
+            if (typeof p.sandbox === 'string') inner.setAttribute('sandbox', p.sandbox);
+            var allow = buildAllow(p.permissions);
+            if (allow) inner.setAttribute('allow', allow);
+            if (typeof p.html === 'string') {
+              var doc = inner.contentDocument || (inner.contentWindow && inner.contentWindow.document);
+              if (doc) { doc.open(); doc.write(p.html); doc.close(); }
+              else { inner.srcdoc = p.html; }
+            }
+          } else if (inner && inner.contentWindow) {
+            // Relay all other host→guest messages into the inner iframe.
+            inner.contentWindow.postMessage(data, '*');
+          }
+        } else if (event.source === (inner && inner.contentWindow)) {
+          if (event.origin !== OWN_ORIGIN && event.origin !== 'null') {
+            console.error('[sandbox] rejecting inner message from', event.origin);
+            return;
+          }
+          // Relay guest→host messages up to the parent.
+          window.parent.postMessage(event.data, EXPECTED_HOST_ORIGIN);
+        }
+      });
+
+      // Tell the host we're ready to receive the view HTML.
+      window.parent.postMessage(
+        { jsonrpc: '2.0', method: PROXY_READY, params: {} },
+        EXPECTED_HOST_ORIGIN,
+      );
+    </script>
+  </body>
+</html>
