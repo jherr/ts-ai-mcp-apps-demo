@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { MCPAppResource } from '@tanstack/ai-react/mcp-apps'
-import { createMcpAppBridge } from '@tanstack/ai-client'
+import { useMcpAppBridge } from '@tanstack/ai-react'
 
 import { UI_URI, WIDGET_HTML, WIDGET_MIME } from '#/mcp/widget-html'
 import { chordToVoicing, parseChord } from '#/mcp/voicing'
@@ -36,24 +36,20 @@ function FretboardTest() {
     }
   }, [])
 
-  const bridge = useMemo(
-    () =>
-      createMcpAppBridge({
-        threadId,
-        callEndpoint: '/api/mcp-app/call-tool',
-        chat: {
-          sendMessage: async (content: string) => {
-            // eslint-disable-next-line no-console
-            console.log('[TEST] prompt:', content)
-          },
-        },
-        onLink: (url: string) => {
-          // eslint-disable-next-line no-console
-          console.log('[TEST] link:', url)
-        },
-      }),
-    [threadId],
-  )
+  const bridge = useMcpAppBridge({
+    threadId,
+    callEndpoint: '/api/mcp-app/call-tool',
+    chat: {
+      sendMessage: async (content: string) => {
+        // eslint-disable-next-line no-console
+        console.log('[TEST] prompt:', content)
+      },
+    },
+    onLink: (url: string) => {
+      // eslint-disable-next-line no-console
+      console.log('[TEST] link:', url)
+    },
+  })
 
   return (
     <div className="mx-auto max-w-3xl p-4">

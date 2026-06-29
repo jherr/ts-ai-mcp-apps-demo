@@ -1,63 +1,78 @@
 /**
  * /api/mcp-app/call-tool — the bridge call endpoint.
  *
- * The fretboard widget (running in the sandboxed iframe) cannot talk to the MCP
- * server directly. Its interactive tool calls are brokered by
- * createMcpAppBridge, which POSTs here. We validate the tool is allowed to be
- * called from a widget, run it against the MCP server, and return the result.
+ * The fretboard widget's interactive tool calls are brokered by the host bridge,
+ * which POSTs an McpAppCallRequest here. We mount the official
+ * `createMcpAppCallHandler` (@tanstack/ai-mcp/apps) over our own MCP server: it
+ * resolves the server by `serverId`, reconnects per-call (stateless), enforces
+ * that the server actually exposes the tool, and proxies `callTool`.
  *
- * Contract expected by createMcpAppBridge: respond { ok: true, result } or
- * { ok: false, error }.
+ * The handler's built-in allowlist already rejects any tool the server doesn't
+ * expose; `allowTool` narrows it further so a widget may ONLY call the pure
+ * `evaluate_voicing` compute (never the model-driven show_voicing /
+ * analyze_progression).
  */
 
 import { createFileRoute } from '@tanstack/react-router'
 import { createMCPClient } from '@tanstack/ai-mcp'
+import { createMcpAppCallHandler } from '@tanstack/ai-mcp/apps'
 
 import { SERVER_ID } from '#/mcp/server'
 
-// Only safe, pure tools may be invoked from inside a widget. show_voicing and
-// analyze_progression are model-driven; the widget only ever needs the pure
-// voice-leading compute.
-const WIDGET_ALLOWED_TOOLS = new Set(['evaluate_voicing'])
-
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+function isArgsRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
 }
 
 export const Route = createFileRoute('/api/mcp-app/call-tool')({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        let mcp: Awaited<ReturnType<typeof createMCPClient>> | undefined
+        let body: {
+          threadId?: unknown
+          serverId?: unknown
+          toolName?: unknown
+          args?: unknown
+          messageId?: unknown
+        }
         try {
-          const { toolName, args } = (await request.json()) as {
-            threadId?: string
-            serverId?: string
-            toolName: string
-            args?: Record<string, unknown>
-            messageId?: string
-          }
-
-          if (!WIDGET_ALLOWED_TOOLS.has(toolName)) {
-            return json({ ok: false, error: `Tool "${toolName}" is not allowed from a widget.` })
-          }
-
-          const origin = new URL(request.url).origin
-          mcp = await createMCPClient({
-            transport: { type: 'http', url: `${origin}/api/mcp` },
-            prefix: SERVER_ID,
-            name: 'fretboard-bridge',
-            version: '1.0.0',
+          body = await request.json()
+        } catch {
+          return new Response('Bad request', { status: 400 })
+        }
+        if (
+          typeof body.threadId !== 'string' ||
+          typeof body.toolName !== 'string'
+        ) {
+          return new Response('threadId and toolName are required', {
+            status: 400,
           })
-          const result = await mcp.callTool(toolName, args ?? {})
-          return json({ ok: true, result })
-        } catch (error: any) {
-          return json({ ok: false, error: String(error?.message ?? error) })
+        }
+
+        const origin = new URL(request.url).origin
+        const client = await createMCPClient({
+          transport: { type: 'http', url: `${origin}/api/mcp` },
+          prefix: SERVER_ID,
+        })
+        const handler = createMcpAppCallHandler({
+          clients: client,
+          allowTool: (req) => req.toolName === 'evaluate_voicing',
+        })
+
+        try {
+          const result = await handler({
+            threadId: body.threadId,
+            serverId:
+              typeof body.serverId === 'string' ? body.serverId : undefined,
+            toolName: body.toolName,
+            args: isArgsRecord(body.args) ? body.args : undefined,
+            messageId:
+              typeof body.messageId === 'string' ? body.messageId : undefined,
+          })
+          return Response.json(result)
         } finally {
-          await mcp?.close().catch(() => {})
+          // The handler reconnects its own per-call client; this one is only
+          // read for its descriptor (getInfo()), so close it to avoid leaks.
+          await client.close().catch(() => {})
         }
       },
     },

@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { Streamdown } from 'streamdown'
 import { MCPAppResource } from '@tanstack/ai-react/mcp-apps'
-import { createMcpAppBridge } from '@tanstack/ai-client'
+import { useMcpAppBridge } from '@tanstack/ai-react'
 
 import { useFretboardChat } from '#/lib/fretboard-chat'
 import { chordToVoicing, parseChord } from '#/mcp/voicing'
@@ -45,16 +45,14 @@ function FretboardChat() {
   // The bridge brokers widget → host interactions: tool calls go to the
   // call-tool endpoint, prompts re-enter the chat, links open (allowlisted to
   // http/https/mailto — javascript: is rejected here, before onLink runs).
-  const bridge = useMemo(
-    () =>
-      createMcpAppBridge({
-        threadId,
-        callEndpoint: '/api/mcp-app/call-tool',
-        chat: { sendMessage: (content) => sendMessage(content) },
-        onLink: (url) => window.open(url, '_blank', 'noopener'),
-      }),
-    [threadId, sendMessage],
-  )
+  // useMcpAppBridge keeps the bridge stable while always using the latest
+  // sendMessage/onLink.
+  const bridge = useMcpAppBridge({
+    threadId,
+    callEndpoint: '/api/mcp-app/call-tool',
+    chat: { sendMessage: async (content) => void sendMessage(content) },
+    onLink: (url) => window.open(url, '_blank', 'noopener'),
+  })
 
   const send = (text: string) => {
     const t = text.trim()
