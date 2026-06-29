@@ -101,10 +101,24 @@ Apps (ext-apps) protocol both hosts speak — so the widget is host-agnostic.
 - ✅ TanStack host renders the `ui://` widget cross-origin through the sandbox proxy.
 - ✅ `show_voicing` runs, the model narrates the computed voicing; text fallback present.
 - ✅ Pure `evaluate_voicing` model is unit-tested and deterministic.
-- ⚠️ The live in-widget host bridge (seed delivery + drag→`evaluate_voicing`) depends
-  on the `@mcp-ui/server` adapter ↔ `@mcp-ui/client` `AppBridge` ext-apps handshake;
-  see code comments. The widget degrades cleanly to a rendered default if the
-  bridge isn't wired.
+- ✅ Live in-widget host bridge works: the widget is seeded with the computed
+  voicing (delivered as `ui/notifications/tool-input`), and an in-widget tool call
+  round-trips `evaluate_voicing` through the bridge endpoint and renders the result.
+- ✅ Bridge endpoint enforces an allowlist (`evaluate_voicing` only).
+
+### Isolated widget harness
+
+`/fretboard-test` renders the widget with a hardcoded Cmaj7 seed and the real
+bridge — **no chat, no API key** — handy for working on the widget in isolation.
+
+### Notes / gotchas
+
+- The widget HTML is inlined into the server module via Vite `?raw`, so after
+  editing `src/mcp/widget/fretboard.html` you need a **full dev restart** (HMR
+  alone serves a stale widget).
+- The bridge result comes back double-wrapped (the bridge returns a full
+  `CallToolResult` and the host wraps it again); the widget unwraps to the
+  analysis. See `structuredFrom` in the widget.
 
 ---
 

@@ -13,11 +13,9 @@
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { getAdapterMimeType, wrapHtmlWithAdapters } from '@mcp-ui/server'
 import { z } from 'zod'
-// Vite ?raw import: the widget bundle is inlined as a string at build time.
-import fretboardHtmlRaw from './widget/fretboard.html?raw'
 
+import { UI_URI, WIDGET_HTML, WIDGET_MIME } from './widget-html'
 import {
   analyzeProgression,
   chordToVoicing,
@@ -27,6 +25,8 @@ import {
   type Voicing,
 } from './voicing'
 
+export { UI_URI, WIDGET_MIME } from './widget-html'
+
 /**
  * serverId: the pool prefix used to route a widget's interactive tool calls
  * back to the right MCP server. There's only one server today, but keeping the
@@ -34,17 +34,8 @@ import {
  */
 export const SERVER_ID = 'fretboard'
 
-/** The single ui:// resource URI for the fretboard widget. */
-export const UI_URI = 'ui://fretboard/voicing'
-
-// The widget speaks the simple mcp-ui postMessage protocol. The "mcp-apps"
-// adapter injects a runtime that translates that to/from the MCP Apps
-// (ext-apps) protocol BOTH hosts speak — this is what makes "one widget, two
-// hosts" real. The adapter also fixes the mimeType to text/html;profile=mcp-app.
-const ADAPTERS = { mcpApps: { enabled: true } } as const
-const WIDGET_HTML = wrapHtmlWithAdapters(fretboardHtmlRaw, ADAPTERS)
-export const WIDGET_MIME =
-  getAdapterMimeType(ADAPTERS) ?? 'text/html;profile=mcp-app'
+// UI_URI / WIDGET_HTML / WIDGET_MIME come from ./widget-html (shared with the
+// client-side test harness).
 
 // ---- zod schemas (shared by tools) ----------------------------------------
 

@@ -324,11 +324,14 @@
 
       function readRenderData(rd) {
         if (!rd) return;
-        // The voicing may arrive via tool input (TanStack passes it) or tool
-        // output / structuredContent (Goose passes the tool result). Try all.
+        // The voicing may arrive via tool input (the host wraps it under
+        // `arguments` in ui/notifications/tool-input) or via tool output /
+        // structuredContent (the tool result). Try all shapes.
         var candidates = [
+          rd.toolInput && rd.toolInput.arguments,
           rd.toolInput,
           rd.toolOutput && rd.toolOutput.structuredContent,
+          rd.toolOutput && rd.toolOutput.arguments,
           rd.toolOutput,
           rd.widgetState,
           rd,
@@ -358,17 +361,28 @@
       });
 
       // ---- actions ----------------------------------------------------------
+      function looksLikeAnalysis(o) {
+        return o && (o.summary !== undefined || o.moves !== undefined);
+      }
       function structuredFrom(response) {
-        // A CallToolResult: prefer structuredContent, else parse text content.
-        if (!response) return null;
-        if (response.structuredContent) return response.structuredContent;
-        if (Array.isArray(response.content)) {
-          for (var i = 0; i < response.content.length; i++) {
-            var c = response.content[i];
-            if (c && c.type === 'text') { try { return JSON.parse(c.text); } catch (_) {} }
+        // The result can be double-wrapped: the bridge returns a full
+        // CallToolResult and the host wraps it again as a tool result. Unwrap
+        // through structuredContent / text content until we reach the analysis.
+        var r = response;
+        for (var i = 0; i < 4 && r; i++) {
+          if (looksLikeAnalysis(r)) return r;
+          if (r.structuredContent) { r = r.structuredContent; continue; }
+          if (Array.isArray(r.content)) {
+            var found = null;
+            for (var j = 0; j < r.content.length; j++) {
+              var c = r.content[j];
+              if (c && c.type === 'text') { try { found = JSON.parse(c.text); break; } catch (_) {} }
+            }
+            if (found) { r = found; continue; }
           }
+          break;
         }
-        return null;
+        return looksLikeAnalysis(r) ? r : null;
       }
 
       function evaluateNow() {

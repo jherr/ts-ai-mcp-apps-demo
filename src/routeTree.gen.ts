@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as FretboardTestRouteImport } from './routes/fretboard-test'
 import { Route as FretboardRouteImport } from './routes/fretboard'
 import { Route as AboutRouteImport } from './routes/about'
 import { Route as IndexRouteImport } from './routes/index'
@@ -27,6 +28,11 @@ import { Route as DemoApiAiStructuredRouteImport } from './routes/demo/api.ai.st
 import { Route as DemoApiAiImageRouteImport } from './routes/demo/api.ai.image'
 import { Route as DemoApiAiChatRouteImport } from './routes/demo/api.ai.chat'
 
+const FretboardTestRoute = FretboardTestRouteImport.update({
+  id: '/fretboard-test',
+  path: '/fretboard-test',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const FretboardRoute = FretboardRouteImport.update({
   id: '/fretboard',
   path: '/fretboard',
@@ -117,6 +123,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/fretboard': typeof FretboardRoute
+  '/fretboard-test': typeof FretboardTestRoute
   '/api/mcp': typeof ApiMcpRoute
   '/demo/ai-chat': typeof DemoAiChatRoute
   '/demo/ai-image': typeof DemoAiImageRoute
@@ -136,6 +143,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/fretboard': typeof FretboardRoute
+  '/fretboard-test': typeof FretboardTestRoute
   '/api/mcp': typeof ApiMcpRoute
   '/demo/ai-chat': typeof DemoAiChatRoute
   '/demo/ai-image': typeof DemoAiImageRoute
@@ -156,6 +164,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/fretboard': typeof FretboardRoute
+  '/fretboard-test': typeof FretboardTestRoute
   '/api/mcp': typeof ApiMcpRoute
   '/demo/ai-chat': typeof DemoAiChatRoute
   '/demo/ai-image': typeof DemoAiImageRoute
@@ -177,6 +186,7 @@ export interface FileRouteTypes {
     | '/'
     | '/about'
     | '/fretboard'
+    | '/fretboard-test'
     | '/api/mcp'
     | '/demo/ai-chat'
     | '/demo/ai-image'
@@ -196,6 +206,7 @@ export interface FileRouteTypes {
     | '/'
     | '/about'
     | '/fretboard'
+    | '/fretboard-test'
     | '/api/mcp'
     | '/demo/ai-chat'
     | '/demo/ai-image'
@@ -215,6 +226,7 @@ export interface FileRouteTypes {
     | '/'
     | '/about'
     | '/fretboard'
+    | '/fretboard-test'
     | '/api/mcp'
     | '/demo/ai-chat'
     | '/demo/ai-image'
@@ -235,6 +247,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AboutRoute: typeof AboutRoute
   FretboardRoute: typeof FretboardRoute
+  FretboardTestRoute: typeof FretboardTestRoute
   ApiMcpRoute: typeof ApiMcpRoute
   DemoAiChatRoute: typeof DemoAiChatRoute
   DemoAiImageRoute: typeof DemoAiImageRoute
@@ -253,6 +266,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/fretboard-test': {
+      id: '/fretboard-test'
+      path: '/fretboard-test'
+      fullPath: '/fretboard-test'
+      preLoaderRoute: typeof FretboardTestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/fretboard': {
       id: '/fretboard'
       path: '/fretboard'
@@ -379,6 +399,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AboutRoute: AboutRoute,
   FretboardRoute: FretboardRoute,
+  FretboardTestRoute: FretboardTestRoute,
   ApiMcpRoute: ApiMcpRoute,
   DemoAiChatRoute: DemoAiChatRoute,
   DemoAiImageRoute: DemoAiImageRoute,
