@@ -14,8 +14,8 @@ two hosts.
 pnpm dev          # starts the app + the sandbox proxy
 ```
 
-Note the port the app prints. It tries **3000** first and falls back to **3001**
-etc. if taken. Use the actual port below (examples assume `3000`).
+The app runs on a fixed port, **4321** (set in `vite.config.ts`), so the URL
+below is stable across restarts.
 
 ## 2A. Add the extension via the config file
 
@@ -28,7 +28,7 @@ extensions:
     enabled: true
     type: streamable_http
     name: fretboard
-    uri: http://localhost:3000/api/mcp   # match the app's actual port
+    uri: http://localhost:4321/api/mcp   # match the app's actual port
     envs: {}
     env_keys: []
     headers: {}
@@ -40,7 +40,7 @@ extensions:
 ## 2B. …or via the Goose Desktop UI
 
 Settings → Extensions → **Add** → **Remote / Streamable HTTP** → Name `fretboard`,
-URL `http://localhost:3000/api/mcp`, no auth header.
+URL `http://localhost:4321/api/mcp`, no auth header.
 
 ## 3. Restart Goose Desktop
 
@@ -66,5 +66,5 @@ seeded with the same computed voicing.
   an OAuth 2.1 bearer check on the server (`src/mcp/server.ts`) — neither changes
   the widget or the `ui://` contract.
 - If Goose can't reach the server, confirm the port and that `pnpm dev` is
-  running; `curl http://localhost:3000/api/mcp` should respond (405/JSON), not
+  running; `curl http://localhost:4321/api/mcp` should respond (405/JSON), not
   connection-refused.

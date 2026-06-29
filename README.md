@@ -36,15 +36,15 @@ goose/config-snippet.md       # how to point Goose at /api/mcp
 
 ```bash
 pnpm install
-cp .env.example .env            # adjust if 3000/3100 are taken
+cp .env.example .env            # ports: app 4321, sandbox proxy 3100
 echo "ANTHROPIC_API_KEY=sk-ant-..." > .env.local
 
-pnpm dev                        # starts the app (:3000) AND the sandbox proxy (:3100)
+pnpm dev                        # starts the app (:4321) AND the sandbox proxy (:3100)
 ```
 
-Open the printed URL and go to **`/fretboard`**. If port 3000 is busy the app
-falls back to 3001 — use whatever it prints (the chat route connects to its own
-origin, so the port doesn't matter for the app; only Goose's config needs it).
+Open **http://localhost:4321/fretboard**. The app uses a fixed port (`4321`,
+set in `vite.config.ts` with `strictPort`) so the origin is stable for Goose;
+if it's taken, free it or change the port in `vite.config.ts` + Goose config.
 
 ```bash
 pnpm test                       # runs the pure-model unit tests
