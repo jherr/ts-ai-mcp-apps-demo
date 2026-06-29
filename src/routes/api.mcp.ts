@@ -36,6 +36,16 @@ function withCors(response: Response): Response {
 }
 
 async function handleMcp(request: Request): Promise<Response> {
+  // Concise request log so cross-host traffic is visible: any MCP client (this
+  // app's chat route AND Goose) shows up here as it initializes and calls tools.
+  try {
+    const peek: any = await request.clone().json()
+    const tool = peek?.params?.name ? ` ${peek.params.name}` : ''
+    if (peek?.method) console.log(`[mcp] ${peek.method}${tool}`)
+  } catch {
+    // GET/SSE or empty body — nothing to log.
+  }
+
   // Stateless: new server + transport per request (sessionIdGenerator omitted).
   const server = createFretboardMcpServer()
   const transport = new WebStandardStreamableHTTPServerTransport()
